@@ -9,7 +9,7 @@ description = "EDR alert triage that queries firewall logs in cold object storag
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
-authors = [{ name = "Jerry Wong" }]
+authors = [{ name = "JW" }]
 keywords = ["security", "siem", "triage", "edr", "athena", "mcp"]
 
 dependencies = [
