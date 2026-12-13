@@ -11,7 +11,11 @@ any containment action for a human. Nothing is ever executed automatically.
 
 ## Why I built this
 
-*Written by Jerry.*
+SIEM tools charge by how much data you send them. Firewall logs are huge, so many teams don't send them at all. But when an alert fires, those logs answer a key question: did the connection get out, and did the firewall allow it or block it?
+
+So I kept the firewall logs in cheap cloud storage and only search them when an alert needs it. Today an analyst does this by hand: open the alert, find the IP, search the firewall logs, then look up the destination. An agent can do these steps for them.
+
+The hard part was making it safe. The agent can't write its own queries or search unlimited data. It can only ask for a small, time-limited lookup. It checks the destination with Shodan, but with a limit on calls. It treats text from the internet as data, not instructions. And it never takes action by itself: it only suggests actions for a person to approve. I tested it on real systems, but everything in this repo is made-up data.
 
 ## How it works
 
