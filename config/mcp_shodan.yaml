@@ -1,0 +1,62 @@
+# Shodan MCP Server Configuration
+# Adapter maps our stable tool names to your server's tool names
+
+# =============================================================================
+# Server Connection
+# =============================================================================
+server:
+  # Live mode: a Shodan MCP server reached over MCP streamable HTTP with a bearer token
+  # (e.g. a stdio server wrapped by supergateway behind a TLS reverse proxy). The Shodan API
+  # key lives only on that server; the client holds just the URL and token (in .env).
+  transport: streamable_http
+  url_env: FTA_SHODAN_MCP_URL
+  token_env: FTA_SHODAN_MCP_TOKEN
+  timeout_seconds: 20
+
+# =============================================================================
+# Tool Name Mapping
+# =============================================================================
+# Maps our stable harness tool names → your server's actual tool names
+# This allows the harness to work with different Shodan MCP implementations
+
+tool_mapping:
+  # Primary IP lookup (requires Shodan membership)
+  shodan_ip_lookup: get_ip_info
+
+  # Free IP lookup (InternetDB, no auth required)
+  shodan_ip_lookup_free: internetdb_lookup
+
+  # DNS resolution
+  shodan_dns_lookup: dns_lookup
+
+  # Vulnerabilities for an IP
+  shodan_vulns: get_vulnerabilities
+
+  # CVE details (free)
+  shodan_cve_lookup: cvedb_lookup
+
+# =============================================================================
+# Tool Allow-List
+# =============================================================================
+# Only these tools from the MCP server are exposed to Claude
+# Others (like 'search') are blocked for safety/cost
+
+allowed_tools:
+  - get_ip_info
+  - internetdb_lookup
+  - dns_lookup
+  - get_vulnerabilities
+  - cvedb_lookup
+  # Blocked: search, cve_info, shodan_api_info
+
+# =============================================================================
+# Response Processing
+# =============================================================================
+response:
+  max_banner_length: 500
+  max_ports: 20
+  max_vulns: 10
+
+fallback:
+  # If get_ip_info has no data or fails, try the free InternetDB lookup
+  use_free_fallback: true

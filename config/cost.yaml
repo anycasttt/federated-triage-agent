@@ -1,0 +1,99 @@
+# Cost Comparison Configuration
+# All prices are PLACEHOLDERS - replace with your own contract or list prices
+
+# =============================================================================
+# SIEM Pricing (Hot Store)
+# =============================================================================
+# Where to look: your SIEM vendor's pricing page or your contract quote
+# Common models: per GB/day ingested, per event/day, or capacity-based
+
+siem:
+  # Price per GB ingested (null = show "set in config" in reports)
+  price_per_gb_ingested: null
+
+  # Pricing model: per_gb, per_event, or capacity
+  pricing_model: per_gb
+
+  # Retention period in days
+  retention_days: 90
+
+  # Currency for all prices
+  currency: USD
+
+# =============================================================================
+# Object Storage Pricing (Cold Store)
+# =============================================================================
+# Where to look: AWS S3, GCS, or Azure Blob pricing calculator
+# Consider: storage class (Standard, IA, Glacier), region
+
+object_storage:
+  # Price per GB-month stored (null = show "set in config")
+  price_per_gb_month: null
+
+  # Price per 1,000 GET requests
+  get_price_per_1000: null
+
+  # Price per 1,000 PUT requests
+  put_price_per_1000: null
+
+  # Retention period in days (typically longer than SIEM)
+  retention_days: 365
+
+  # Storage class: standard, infrequent_access, glacier
+  storage_class: standard
+
+# =============================================================================
+# Query Engine Pricing
+# =============================================================================
+# For cloud query engines like Athena or BigQuery
+# DuckDB locally = $0
+
+query_engine:
+  # Price per TB scanned (Athena: ~$5, BigQuery: ~$5-6.25)
+  price_per_tb_scanned: null
+
+  # Engine type: local (DuckDB), athena, bigquery, trino
+  engine_type: local
+
+  # Notes for local engine
+  notes: "DuckDB locally has no per-query cost"
+
+# =============================================================================
+# Operational Inputs
+# =============================================================================
+operations:
+  # Average alerts per day that trigger firewall lookups
+  alerts_per_day: null
+
+  # Bytes scanned per alert (measured from eval runs, or estimate)
+  # Set to "measured" to use the value from the last eval run
+  avg_bytes_scanned_per_alert: measured
+
+# =============================================================================
+# Data Sources
+# =============================================================================
+# Volume estimates are computed from generated data
+# These are for documentation / manual override only
+
+data_sources:
+  edr_alerts:
+    description: "EDR detections (stays in SIEM in both models)"
+    daily_volume_gb: null  # computed from generated data
+
+  firewall_logs:
+    description: "Firewall traffic logs"
+    daily_volume_raw_gb: null      # computed
+    daily_volume_parquet_gb: null  # computed
+    compression_ratio: null        # computed
+
+  dns_logs:
+    description: "DNS query logs (Phase 3)"
+    daily_volume_raw_gb: null
+    daily_volume_parquet_gb: null
+    enabled: false
+
+  proxy_logs:
+    description: "Web proxy logs (Phase 3)"
+    daily_volume_raw_gb: null
+    daily_volume_parquet_gb: null
+    enabled: false

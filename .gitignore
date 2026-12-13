@@ -1,0 +1,88 @@
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.nox/
+
+# Type checking
+.mypy_cache/
+.ruff_cache/
+.dmypy.json
+dmypy.json
+
+# Generated data (large files)
+data/lake/
+data/hot/
+data/generated/
+
+# Caches (Shodan, etc)
+data/cache/
+
+# Approval queue (runtime state)
+data/approvals/
+
+# Keep fixtures and labels
+!data/fixtures/
+!data/labels/
+
+# DuckDB temporary files
+*.duckdb
+*.duckdb.wal
+
+# Reports (regenerated)
+reports/*.json
+reports/*.md
+!reports/.gitkeep
+
+# Traces (runtime logs)
+traces/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Original build spec (contains private notes); public version is docs/design.md
+Federated_Triage_Agent_Build_Spec.md

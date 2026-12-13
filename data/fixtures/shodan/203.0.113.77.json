@@ -1,0 +1,47 @@
+{
+  "_note": "SYNTHETIC FIXTURE - hand-written for offline tests, not real Shodan data",
+  "ip_str": "203.0.113.77",
+  "org": "Amazon.com, Inc.",
+  "isp": "Amazon.com, Inc.",
+  "asn": "AS16509",
+  "country_name": "United States",
+  "hostnames": [],
+  "tags": [
+    "cloud"
+  ],
+  "ports": [
+    22,
+    8080,
+    50050
+  ],
+  "vulns": [],
+  "last_update": "2026-12-01T00:00:00.000000",
+  "data": [
+    {
+      "port": 8080,
+      "transport": "tcp",
+      "product": null,
+      "data": "HTTP/1.1 404 Not Found\r\nContent-Type: text/plain\r\nContent-Length: 0",
+      "ssl": {
+        "cert": {
+          "subject": {
+            "CN": "Major Cobalt Strike",
+            "O": "cobaltstrike"
+          }
+        }
+      }
+    },
+    {
+      "port": 50050,
+      "transport": "tcp",
+      "product": null,
+      "data": ""
+    },
+    {
+      "port": 22,
+      "transport": "tcp",
+      "product": "OpenSSH",
+      "data": "SSH-2.0-OpenSSH_8.9p1 Ubuntu-3"
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "_note": "SYNTHETIC FIXTURE - hand-written for offline tests, not real Shodan data",
+  "ip_str": "198.51.100.133",
+  "org": "Example CDN Network",
+  "isp": "Example CDN Network",
+  "asn": "AS54113",
+  "country_name": "United States",
+  "hostnames": [
+    "cdn-edge.example.net"
+  ],
+  "tags": [
+    "cdn"
+  ],
+  "ports": [
+    80,
+    443
+  ],
+  "vulns": [],
+  "last_update": "2026-12-01T00:00:00.000000",
+  "data": [
+    {
+      "port": 443,
+      "transport": "tcp",
+      "product": "Varnish",
+      "data": "HTTP/1.1 301 Moved Permanently\r\nServer: Varnish"
+    }
+  ]
+}

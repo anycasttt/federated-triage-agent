@@ -1,0 +1,42 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "federated-triage-agent"
+version = "0.1.0"
+description = "EDR alert triage that queries firewall logs in cold object storage on demand"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+authors = [{ name = "Jerry Wong" }]
+keywords = ["security", "siem", "triage", "edr", "athena", "mcp"]
+
+dependencies = [
+    "crowdstrike-falconpy>=1.6",
+    "boto3>=1.34",
+    "pyarrow>=17",
+    "pyyaml>=6",
+    "mcp>=2.3",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6"]
+
+[project.urls]
+Repository = "https://github.com/anycasttt/federated-triage-agent"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/fta"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W", "UP", "B", "C4", "SIM"]
+ignore = ["E501"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
