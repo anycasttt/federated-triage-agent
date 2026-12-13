@@ -32,11 +32,7 @@ shodan:
   # Cache TTL in days
   cache_ttl_days: 7
 
-  # Truncate banners to this length (characters)
-  max_banner_length: 500
-
-  # Maximum ports to include in response
-  max_ports: 20
+  # Banner/port trimming lives in config/mcp_shodan.yaml (response:)
 
   # Default mode: fixture (uses recorded responses) or live
   default_mode: fixture

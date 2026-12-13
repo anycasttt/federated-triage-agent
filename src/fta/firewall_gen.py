@@ -146,8 +146,7 @@ def edr_events() -> list[dict]:
     from fta.falcon import client, get_alerts, latest_alert_ids, network_detections
 
     falcon = client()
-    rows = network_detections(get_alerts(falcon, latest_alert_ids(falcon, 500)), public_only=False)
-    return [r for r in rows if not ipaddress.ip_address(r["dst_ip"]).is_multicast]
+    return network_detections(get_alerts(falcon, latest_alert_ids(falcon, 500)), public_only=False)
 
 
 def same_subnet(a: str, b: str, prefix: int = 24) -> bool:
@@ -246,11 +245,10 @@ def generate(seed: int, from_falcon: bool) -> dict:
 def upload_and_create_table() -> None:
     import boto3
 
-    from fta.athena import run_query, settings
+    from fta.athena import firewall_location, run_query, settings
 
     cfg = settings()
-    bucket = os.environ.get("FTA_S3_BUCKET") or sys.exit("Set FTA_S3_BUCKET in .env")
-    prefix = os.environ.get("FTA_FIREWALL_PREFIX", "firewall").strip("/")
+    bucket, prefix = firewall_location()
 
     s3 = boto3.client("s3", region_name=cfg["region"])
     files = sorted(LAKE_DIR.rglob("*.parquet"))
@@ -301,8 +299,10 @@ def main() -> None:
     from fta.falcon import load_env
     load_env()
     if args.print_ddl:
-        print(table_ddl(os.environ["FTA_ATHENA_DATABASE"], os.environ["FTA_S3_BUCKET"],
-                        os.environ.get("FTA_FIREWALL_PREFIX", "firewall").strip("/")))
+        from fta.athena import firewall_location
+        if not os.environ.get("FTA_ATHENA_DATABASE"):
+            sys.exit("Set FTA_ATHENA_DATABASE in .env first")
+        print(table_ddl(os.environ["FTA_ATHENA_DATABASE"], *firewall_location()))
         return
     generate(args.seed, args.from_falcon)
     if args.upload:

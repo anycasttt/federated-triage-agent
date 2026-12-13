@@ -15,19 +15,22 @@ import ipaddress
 import json
 import os
 import sys
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import boto3
 import yaml
+from botocore.exceptions import BotoCoreError, ClientError
 
-from fta.athena import run_query, settings
+from fta.athena import AthenaError, firewall_location, run_query, settings
 from fta.falcon import is_public, load_env
 
 CONFIG = yaml.safe_load((Path(__file__).resolve().parents[2] / "config" / "harness.yaml").read_text())["query"]
 MAX_WINDOW = timedelta(hours=CONFIG["max_window_hours"])
 DEFAULT_PAD = timedelta(minutes=CONFIG["default_window_minutes"])
 MAX_BYTES_PER_QUERY = CONFIG["max_bytes_per_query"]
+MAX_BYTES_PER_ALERT = CONFIG["max_bytes_per_alert"]
+MAX_QUERIES_PER_ALERT = CONFIG["max_queries_per_alert"]
 MAX_SAMPLE_ROWS = 50
 DEFAULT_SAMPLE_ROWS = 20
 
@@ -36,11 +39,17 @@ class PolicyError(ValueError):
     """Raised when a request breaks a query bound; returned to the model as a structured error."""
 
 
+def parse_utc(value: str) -> datetime:
+    """ISO 8601 -> naive UTC. Logs are stored in UTC, so an offset is converted, not dropped."""
+    t = datetime.fromisoformat(value.strip().removesuffix("Z").removesuffix("z"))
+    return t.astimezone(UTC).replace(tzinfo=None) if t.tzinfo else t
+
+
 def validate(start: str, end: str, src_ip: str | None, dst_ip: str | None,
              dst_port: int | None, limit: int) -> tuple[datetime, datetime]:
     try:
-        t0, t1 = datetime.fromisoformat(start.rstrip("Z")), datetime.fromisoformat(end.rstrip("Z"))
-    except ValueError as err:
+        t0, t1 = parse_utc(start), parse_utc(end)
+    except (ValueError, AttributeError) as err:
         raise PolicyError(f"start/end must be ISO 8601 timestamps: {err}") from None
     if t1 <= t0:
         raise PolicyError("end must be after start")
@@ -73,15 +82,34 @@ def partitions(t0: datetime, t1: datetime) -> list[tuple[str, str]]:
 def estimate_bytes(parts: list[tuple[str, str]], cfg: dict) -> int:
     """Size of the Parquet files in the touched partitions: the most one query can read."""
     s3 = boto3.client("s3", region_name=cfg["region"])
-    bucket, prefix = os.environ["FTA_S3_BUCKET"], os.environ.get("FTA_FIREWALL_PREFIX", "firewall")
+    bucket, prefix = firewall_location()  # same normalisation as the uploader, so the budget can't be dodged
     return sum(obj["Size"]
                for dt, hour in parts
                for obj in s3.list_objects_v2(Bucket=bucket, Prefix=f"{prefix}/dt={dt}/hour={hour}/").get("Contents", []))
 
 
+class AlertBudget:
+    """Per-alert caps from harness.yaml: number of lookups and total bytes scanned."""
+
+    def __init__(self):
+        self.queries = 0
+        self.bytes_scanned = 0
+
+    def check(self, estimate: int) -> None:
+        if self.queries >= MAX_QUERIES_PER_ALERT:
+            raise PolicyError(f"query cap reached ({MAX_QUERIES_PER_ALERT} firewall lookups per alert)")
+        if self.bytes_scanned + estimate > MAX_BYTES_PER_ALERT:
+            raise PolicyError(f"lookup could take this alert past its {MAX_BYTES_PER_ALERT:,}-byte scan budget "
+                              f"({self.bytes_scanned:,} used, up to {estimate:,} more)")
+
+    def record(self, scanned: int) -> None:
+        self.queries += 1
+        self.bytes_scanned += scanned
+
+
 def query_firewall_logs(start_time: str, end_time: str, src_ip: str | None = None,
                         dst_ip: str | None = None, dst_port: int | None = None,
-                        limit: int = DEFAULT_SAMPLE_ROWS) -> dict:
+                        limit: int = DEFAULT_SAMPLE_ROWS, budget: AlertBudget | None = None) -> dict:
     t0, t1 = validate(start_time, end_time, src_ip, dst_ip, dst_port, limit)
     cfg = settings()
     table = os.environ.get("FTA_ATHENA_TABLE", "fta_firewall_traffic")
@@ -90,6 +118,8 @@ def query_firewall_logs(start_time: str, end_time: str, src_ip: str | None = Non
     estimate = estimate_bytes(parts, cfg)
     if estimate > MAX_BYTES_PER_QUERY:
         raise PolicyError(f"query would read ~{estimate:,} bytes, over the {MAX_BYTES_PER_QUERY:,} per-query budget")
+    if budget:
+        budget.check(2 * estimate)  # each lookup runs an aggregate and a sample query
 
     # Every value is validated above (IPs parsed, port is int, times parsed) and passed as an
     # Athena execution parameter, never pasted into the SQL text.
@@ -123,6 +153,8 @@ FROM "{table}" WHERE {where_sql} ORDER BY time_generated LIMIT {int(limit)}""", 
 
     allowed, denied, sent, received, first, last, rules = agg[1]
     allowed, denied = int(allowed), int(denied)
+    if budget:
+        budget.record(scanned_agg + scanned_samples)
     summary = "none" if allowed + denied == 0 else "allowed" if denied == 0 else "denied" if allowed == 0 else "mixed"
     header, *rows = samples
     return {
@@ -152,8 +184,6 @@ def pivot_from_alert(alert_id: str) -> list[dict]:
         sys.exit(f"Alert not found: {alert_id}")
     lookups = []
     for conn in network_detections(alerts, public_only=False):
-        if ipaddress.ip_address(conn["dst_ip"]).is_multicast:
-            continue
         t = datetime.fromisoformat(conn["time"])
         lookups.append({**conn, "start": (t - DEFAULT_PAD).isoformat(), "end": (t + DEFAULT_PAD).isoformat()})
     return lookups
@@ -180,14 +210,18 @@ def main() -> None:
         parser.print_help()
         return
 
+    budget = AlertBudget()
     for lk in lookups:
         print(f"\n=== {lk.get('host', '')} {lk['src_ip']} -> {lk['dst_ip']}:{lk['dst_port']}  "
               f"window {lk['start']} .. {lk['end']}  (public dst: {is_public(lk['dst_ip'] or '')})")
         try:
             result = query_firewall_logs(lk["start"], lk["end"], lk["src_ip"], lk["dst_ip"],
-                                         int(lk["dst_port"]) if lk["dst_port"] else None, args.limit)
+                                         int(lk["dst_port"]) if lk["dst_port"] else None, args.limit, budget)
         except PolicyError as err:
             print(json.dumps({"error": "policy_violation", "reason": str(err)}, indent=2))
+            continue
+        except (AthenaError, ClientError, BotoCoreError) as err:
+            print(json.dumps({"error": "query_failed", "reason": str(err)}, indent=2))
             continue
         print(json.dumps(result, indent=2, default=str))
 

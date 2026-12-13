@@ -142,3 +142,105 @@ def test_approvals_record_only_and_dedupe():
     approvals.decide(first, "approved")
     assert [e["status"] for e in approvals.load()] == ["approved"]
     assert json.loads(approvals.QUEUE.read_text().splitlines()[0])["action_type"] == "isolate_host"
+
+
+# --- Regression tests for review findings -------------------------------------------------
+
+def test_timestamp_offsets_are_converted_not_dropped():
+    t0, t1 = firewall.validate("2026-12-09T19:30:00+08:00", "2026-12-09T11:45:00Z", "10.20.1.14", None, None, 5)
+    assert (t0.isoformat(), t1.isoformat()) == ("2026-12-09T11:30:00", "2026-12-09T11:45:00")
+    t0, _ = firewall.validate("2026-12-09T11:00:00", "2026-12-09T11:30:00+00:00", "10.20.1.14", None, None, 5)
+    assert t0.tzinfo is None  # mixing naive and aware no longer raises TypeError
+
+
+def test_alert_budget_caps_queries_and_bytes():
+    budget = firewall.AlertBudget()
+    for _ in range(firewall.MAX_QUERIES_PER_ALERT):
+        budget.check(0)
+        budget.record(10)
+    with pytest.raises(firewall.PolicyError, match="query cap"):
+        budget.check(0)
+    with pytest.raises(firewall.PolicyError, match="scan budget"):
+        firewall.AlertBudget().check(firewall.MAX_BYTES_PER_ALERT + 1)
+
+
+def test_firewall_location_normalises_prefix(monkeypatch):
+    from fta.athena import firewall_location
+    monkeypatch.setattr("fta.athena.load_env", lambda: None)
+    monkeypatch.setenv("FTA_S3_BUCKET", "bucket")
+    for raw, expected in (("firewall/", "firewall"), ("/logs/fw/", "logs/fw"), ("", "firewall")):
+        monkeypatch.setenv("FTA_FIREWALL_PREFIX", raw)
+        assert firewall_location() == ("bucket", expected)
+
+
+def test_blank_region_falls_back(monkeypatch):
+    from fta import athena
+    monkeypatch.setattr(athena, "load_env", lambda: None)
+    for key in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "FTA_ATHENA_DATABASE", "FTA_ATHENA_WORKGROUP", "FTA_ATHENA_OUTPUT"):
+        monkeypatch.setenv(key, "x")
+    monkeypatch.setenv("AWS_REGION", "")
+    assert athena.settings()["region"] == "us-east-1"
+
+
+def test_load_env_keeps_hash_in_values_and_strips_quotes(tmp_path, monkeypatch):
+    from fta.falcon import load_env
+    env = tmp_path / ".env"
+    env.write_text('# comment\nA_TOKEN=ab#cd12\nB_SECRET="xy z"\nC_URL=https://h/mcp  # note\n')
+    for key in ("A_TOKEN", "B_SECRET", "C_URL"):
+        monkeypatch.delenv(key, raising=False)
+    load_env(env)
+    import os
+    assert (os.environ["A_TOKEN"], os.environ["B_SECRET"], os.environ["C_URL"]) == ("ab#cd12", "xy z", "https://h/mcp")
+
+
+def test_multicast_dropped_at_source():
+    from fta.falcon import network_detections
+    alert = {"composite_id": "x", "device": None, "network_accesses": [
+        {"remote_address": "224.0.0.251", "remote_port": "5353"},
+        {"remote_address": "not-an-ip"},
+        {"remote_address": "10.20.0.5", "remote_port": "445"}]}
+    assert [r["dst_ip"] for r in network_detections([alert], public_only=False)] == ["10.20.0.5"]
+
+
+def test_shodan_cache_separates_live_and_fixture():
+    assert shodan.cache_path("ip_lookup", "8.8.8.8", True) != shodan.cache_path("ip_lookup", "8.8.8.8", False)
+
+
+def test_internal_only_traffic_is_not_reported_as_no_record():
+    evidence = make_evidence("allowed", dst="10.20.5.10")
+    evidence[0]["shodan"] = None
+    v = triage.decide(make_alert(), evidence)
+    assert v["firewall_evidence"]["action_summary"] == "allowed"
+    assert not any("No firewall record" in r for r in v["reasoning"])
+    assert any("lateral movement" in r for r in v["reasoning"])
+
+
+def test_missing_hostname_and_severity_do_not_crash():
+    alert = {**make_alert(), "device": None, "severity_name": None}
+    v = triage.decide(alert, [])
+    assert v["proposed_actions"][0]["target"] == "unknown-host"
+    approvals.propose(v["alert_id"], "escalate_to_analyst", v["proposed_actions"][0]["target"], "t")
+    with pytest.raises(ValueError, match="target"):
+        approvals.propose("a", "escalate_to_analyst", None, "t")
+
+
+def test_gather_skips_shodan_when_no_external_destination(monkeypatch):
+    monkeypatch.setattr(triage, "query_firewall_logs", lambda *a, **k: {"match": False, "action_summary": "none"})
+    monkeypatch.setattr(triage, "ShodanClient", lambda **k: pytest.fail("Shodan should not start"))
+    alert = {"composite_id": "x", "device": {"hostname": "h"}, "network_accesses": [
+        {"remote_address": "10.20.5.10", "remote_port": "445", "local_address": "10.20.1.14",
+         "access_timestamp": "1796817699"}]}
+    evidence, stats = run(triage.gather(alert, live=True))
+    assert stats["shodan_calls"] == 0 and evidence[0]["shodan"] is None
+
+
+def test_gather_survives_a_failed_athena_query(monkeypatch):
+    from fta.athena import AthenaError
+    def boom(*a, **k):
+        raise AthenaError("Query FAILED: table not found")
+    monkeypatch.setattr(triage, "query_firewall_logs", boom)
+    alert = {"composite_id": "x", "device": {"hostname": "h"}, "network_accesses": [
+        {"remote_address": "10.20.5.10", "remote_port": "445", "local_address": "10.20.1.14",
+         "access_timestamp": "1796817699"}]}
+    evidence, _ = run(triage.gather(alert, live=False))
+    assert evidence[0]["firewall"]["error"] == "query_failed"

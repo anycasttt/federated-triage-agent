@@ -9,6 +9,7 @@ Usage:
 import argparse
 import ipaddress
 import os
+import re
 import sys
 from collections import defaultdict
 from datetime import UTC, datetime
@@ -20,14 +21,24 @@ ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
 
 def load_env(path: Path = ENV_FILE) -> None:
-    """Load KEY=VALUE lines from .env into os.environ (no extra dependency)."""
+    """Load KEY=VALUE lines from .env into os.environ (no extra dependency).
+
+    A '#' starts a comment only at the start of a line or after whitespace, so secrets and
+    URLs that contain '#' survive. Matching surrounding quotes are removed.
+    """
     if not path.exists():
         return
-    for line in path.read_text().splitlines():
-        line = line.split("#", 1)[0].strip()
-        if "=" in line:
-            key, value = line.split("=", 1)
-            os.environ.setdefault(key.strip(), value.strip())
+    for raw in path.read_text().splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        else:
+            value = re.split(r"\s+#", value, maxsplit=1)[0].rstrip()
+        os.environ.setdefault(key.strip(), value)
 
 
 def client() -> Alerts:
@@ -92,12 +103,21 @@ def to_utc(ts: str | None) -> str:
 
 
 def network_detections(alerts: list[dict], public_only: bool) -> list[dict]:
-    """Flatten alerts into one row per network destination."""
+    """Flatten alerts into one row per network destination.
+
+    Multicast and unparseable addresses are dropped here: they never cross a firewall as a
+    session and can't be enriched, so no caller should look them up.
+    """
     rows = []
     for alert in alerts:
-        device = alert.get("device", {})
+        device = alert.get("device") or {}
         for net in alert.get("network_accesses") or []:
             dst = net.get("remote_address", "")
+            try:
+                if ipaddress.ip_address(dst).is_multicast:
+                    continue
+            except ValueError:
+                continue
             if public_only and not is_public(dst):
                 continue
             rows.append({

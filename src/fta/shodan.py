@@ -116,8 +116,10 @@ def trim(raw: dict) -> dict:
     }
 
 
-def cache_path(tool: str, ip: str) -> Path:
-    return CACHE_DIR / f"{tool}-{hashlib.sha256(ip.encode()).hexdigest()[:16]}.json"
+def cache_path(tool: str, ip: str, live: bool) -> Path:
+    # Live and fixture results are cached apart, so offline runs never pick up real enrichment
+    mode = "live" if live else "fixture"
+    return CACHE_DIR / mode / f"{tool}-{hashlib.sha256(ip.encode()).hexdigest()[:16]}.json"
 
 
 class ShodanClient:
@@ -181,7 +183,7 @@ class ShodanClient:
         if not (is_public(ip) or (not self.live and is_external(ip))):
             raise PolicyError(f"{ip} is not a public IP; Shodan has no data for private/reserved ranges")
 
-        cached = cache_path("ip_lookup", ip)
+        cached = cache_path("ip_lookup", ip, self.live)
         if cached.exists() and time.time() - cached.stat().st_mtime < CACHE_TTL_S:
             self.cache_hits += 1
             return {**json.loads(cached.read_text()), "cache": "hit"}
@@ -203,7 +205,7 @@ class ShodanClient:
             return {"status": "unavailable", "ip": ip, "reason": err, "cache": "miss"}
 
         result = {"status": "ok", "source": source, **trim(raw)}
-        CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        cached.parent.mkdir(parents=True, exist_ok=True)
         cached.write_text(json.dumps(result))
         return {**result, "cache": "miss"}
 

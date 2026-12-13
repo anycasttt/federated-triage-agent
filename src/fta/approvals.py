@@ -34,6 +34,8 @@ def propose(alert_id: str, action_type: str, target: str, rationale: str) -> str
     """Queue one proposed action and return its ID. There is no code path that executes it."""
     if action_type not in ALLOWED_ACTIONS:
         raise ValueError(f"action {action_type!r} is not on the allow-list")
+    if not target:
+        raise ValueError("a proposed action needs a target")
     entries = load()
     for e in entries:  # re-running triage must not stack duplicate proposals
         if (e["alert_id"], e["action_type"], e["target"], e["status"]) == (alert_id, action_type, target, "pending"):
@@ -72,7 +74,8 @@ def main() -> None:
     if args.command == "list":
         entries = load()
         for e in entries:
-            print(f"{e['id']}  {e['status']:8}  {e['action_type']:22} {e['target']:18} {e['rationale'][:70]}")
+            print(f"{e['id']}  {e['status']:8}  {e['action_type']:22} {e['target'] or '-':18} "
+                  f"{(e['rationale'] or '')[:70]}")
         print(f"{sum(e['status'] == 'pending' for e in entries)} pending, {len(entries)} total")
     elif not args.id:
         parser.error(f"{args.command} needs an id")

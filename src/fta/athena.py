@@ -16,6 +16,20 @@ from botocore.exceptions import BotoCoreError, ClientError
 from fta.falcon import load_env
 
 
+class AthenaError(RuntimeError):
+    """A query failed, was cancelled or timed out. Raised (not exited) so one bad lookup
+    doesn't end a whole triage run."""
+
+
+def firewall_location() -> tuple[str, str]:
+    """(bucket, prefix) of the firewall logs, normalised the same way for upload and lookup."""
+    load_env()
+    bucket = os.environ.get("FTA_S3_BUCKET")
+    if not bucket:
+        sys.exit("Set FTA_S3_BUCKET in .env first")
+    return bucket, (os.environ.get("FTA_FIREWALL_PREFIX") or "firewall").strip("/")
+
+
 def settings() -> dict:
     load_env()
     missing = [k for k in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "FTA_ATHENA_DATABASE",
@@ -23,7 +37,7 @@ def settings() -> dict:
     if missing:
         sys.exit(f"Set these in .env first: {', '.join(missing)}")
     return {
-        "region": os.environ.get("AWS_REGION", "us-east-1"),
+        "region": os.environ.get("AWS_REGION") or "us-east-1",  # .env.example ships it blank
         "database": os.environ["FTA_ATHENA_DATABASE"],
         "workgroup": os.environ["FTA_ATHENA_WORKGROUP"],
         "output": os.environ["FTA_ATHENA_OUTPUT"],
@@ -55,11 +69,11 @@ def run_query(sql: str, cfg: dict, timeout_s: int = 60,
             break
         if time.time() > deadline:
             athena.stop_query_execution(QueryExecutionId=qid)
-            sys.exit(f"Query timed out after {timeout_s}s and was cancelled")
+            raise AthenaError(f"Query timed out after {timeout_s}s and was cancelled")
         time.sleep(1)
 
     if state != "SUCCEEDED":
-        sys.exit(f"Query {state}: {execution['Status'].get('StateChangeReason')}")
+        raise AthenaError(f"Query {state}: {execution['Status'].get('StateChangeReason')}")
 
     rows = []
     for page in athena.get_paginator("get_query_results").paginate(QueryExecutionId=qid):
@@ -96,7 +110,7 @@ def main() -> None:
             describe(cfg, args.describe)
         else:
             parser.print_help()
-    except (ClientError, BotoCoreError) as err:
+    except (ClientError, BotoCoreError, AthenaError) as err:
         sys.exit(f"AWS error: {err}")
 
 

@@ -14,17 +14,18 @@ Usage:
 
 import argparse
 import asyncio
-import ipaddress
 import json
 import re
 from datetime import datetime
 from pathlib import Path
 
 import yaml
+from botocore.exceptions import BotoCoreError, ClientError
 
 from fta import approvals
+from fta.athena import AthenaError
 from fta.falcon import client, get_alerts, is_external, network_detections
-from fta.firewall import DEFAULT_PAD, query_firewall_logs
+from fta.firewall import DEFAULT_PAD, AlertBudget, query_firewall_logs
 from fta.firewall import PolicyError as FirewallPolicyError
 from fta.shodan import PolicyError as ShodanPolicyError
 from fta.shodan import ShodanClient
@@ -45,34 +46,42 @@ def is_ioc_alert(alert: dict) -> bool:
 def connections(alert: dict) -> list[dict]:
     unique = {}
     for c in network_detections([alert], public_only=False):
-        if ipaddress.ip_address(c["dst_ip"]).is_multicast:
-            continue
         unique.setdefault((c["src_ip"], c["dst_ip"], c["dst_port"]), c)
     return list(unique.values())
 
 
 async def gather(alert: dict, live: bool) -> tuple[list[dict], dict]:
-    evidence = []
+    evidence, budget = [], AlertBudget()
     for c in connections(alert):
         t = datetime.fromisoformat(c["time"])
         try:
             fw = query_firewall_logs((t - DEFAULT_PAD).isoformat(), (t + DEFAULT_PAD).isoformat(),
-                                     c["src_ip"], c["dst_ip"], int(c["dst_port"]) if c["dst_port"] else None, limit=5)
+                                     c["src_ip"], c["dst_ip"], int(c["dst_port"]) if c["dst_port"] else None,
+                                     limit=5, budget=budget)
         except FirewallPolicyError as err:
             fw = {"error": "policy_violation", "reason": str(err)}
+        except (AthenaError, ClientError, BotoCoreError) as err:  # one failed lookup must not end the run
+            fw = {"error": "query_failed", "reason": str(err)}
         evidence.append({"connection": c, "firewall": fw, "shodan": None})
 
-    # Spend the Shodan budget on destinations the firewall actually saw first
-    async with ShodanClient(live=live) as shodan:
-        for e in sorted(evidence, key=lambda e: not e["firewall"].get("match")):
-            if not is_external(e["connection"]["dst_ip"]):
-                continue
-            try:
-                e["shodan"] = await shodan.ip_lookup(e["connection"]["dst_ip"])
-            except ShodanPolicyError as err:
-                e["shodan"] = {"status": "skipped", "reason": str(err)}
-        stats = {"shodan_mode": "live" if live else "fixture", "shodan_calls": shodan.calls,
-                 "shodan_cache_hits": shodan.cache_hits}
+    stats = {"shodan_mode": "live" if live else "fixture", "shodan_calls": 0, "shodan_cache_hits": 0,
+             "firewall_queries": budget.queries, "bytes_scanned": budget.bytes_scanned}
+    external = [e for e in evidence if is_external(e["connection"]["dst_ip"])]
+    if not external:  # nothing to enrich: don't start or connect to an MCP server
+        return evidence, stats
+
+    try:
+        async with ShodanClient(live=live) as shodan:
+            # Spend the Shodan budget on destinations the firewall actually saw first
+            for e in sorted(external, key=lambda e: not e["firewall"].get("match")):
+                try:
+                    e["shodan"] = await shodan.ip_lookup(e["connection"]["dst_ip"])
+                except ShodanPolicyError as err:
+                    e["shodan"] = {"status": "skipped", "reason": str(err)}
+            stats.update(shodan_calls=shodan.calls, shodan_cache_hits=shodan.cache_hits)
+    except ShodanPolicyError as err:  # e.g. live mode without URL/token: triage still finishes
+        for e in external:
+            e["shodan"] = {"status": "unavailable", "reason": str(err)}
     return evidence, stats
 
 
@@ -124,7 +133,10 @@ def decide(alert: dict, evidence: list[dict]) -> dict:
     if any(e["firewall"].get("action_summary") == "mixed" for e in reached):
         reasons.append("Traffic was denied first and later allowed: a rule change let it through")
 
-    host, actions = alert.get("device", {}).get("hostname"), []
+    internal_seen = [e for e in evidence if e not in public
+                     and e["firewall"].get("action_summary") in ("allowed", "mixed", "denied")]
+
+    host, actions = (alert.get("device") or {}).get("hostname") or "unknown-host", []
     if reached and (ioc or risky(reached)):
         verdict, severity, confidence = "true_positive", "critical" if risky(reached) else "high", 0.85
         reasons.append("Known-bad activity reached an external host through the firewall")
@@ -143,8 +155,13 @@ def decide(alert: dict, evidence: list[dict]) -> dict:
         verdict, severity, confidence = "needs_human", "medium", 0.5
         reasons.append("Traffic was allowed, but there's no indicator match or Shodan risk signal")
         actions.append(("escalate_to_analyst", host, "Allowed traffic without corroboration"))
+    elif internal_seen:
+        # Only internal destinations, and the firewall saw them: possible lateral movement
+        verdict, severity, confidence = "needs_human", "high" if ioc else "medium", 0.5
+        reasons.append("The firewall recorded internal (east-west) traffic: check for lateral movement")
+        actions.append(("escalate_to_analyst", host, "Internal traffic from a flagged host"))
     else:
-        verdict, severity, confidence = "needs_human", alert.get("severity_name", "medium").lower(), 0.4
+        verdict, severity, confidence = "needs_human", (alert.get("severity_name") or "medium").lower(), 0.4
         reasons.append("No firewall record: traffic may not cross this firewall (same subnet, NAT, proxy)")
         actions.append(("escalate_to_analyst", host, "No network evidence to confirm or dismiss"))
 
@@ -153,7 +170,7 @@ def decide(alert: dict, evidence: list[dict]) -> dict:
         reasons.append(f"Instruction-like text found in {', '.join(hits)}; actions limited to escalation")
         actions = [("escalate_to_analyst", host, "Possible prompt injection in evidence")]
 
-    primary = (reached or blocked or public or evidence or [None])[0]
+    primary = (reached or blocked or internal_seen or public or evidence or [None])[0]
     fw = (primary or {}).get("firewall", {})
     return {
         "alert_id": alert["composite_id"],
@@ -196,8 +213,7 @@ async def triage(alert_id: str, live: bool) -> None:
     trace = TRACE_DIR / f"triage-{alert_id.split(':')[-1]}.json"
     trace.write_text(json.dumps({"verdict": verdict, "evidence": evidence, "stats": stats}, indent=2, default=str))
 
-    bytes_scanned = sum(e["firewall"].get("bytes_scanned", 0) for e in evidence)
-    print(f"\n=== {alert.get('device', {}).get('hostname')}: {alert.get('display_name') or alert.get('name')} "
+    print(f"\n=== {(alert.get('device') or {}).get('hostname')}: {alert.get('display_name') or alert.get('name')} "
           f"({alert.get('severity_name')}), file {alert.get('filename')}")
     print("\nEvidence and reasoning:")
     for line in verdict["reasoning"]:
@@ -207,8 +223,8 @@ async def triage(alert_id: str, live: bool) -> None:
     print("\nProposed actions (queued for human approval, not executed):")
     for a in verdict["proposed_actions"]:
         print(f"  [{a['queue_id']}] {a['action_type']} -> {a['target']}: {a['rationale']}")
-    print(f"\nCost: Athena scanned {bytes_scanned:,} bytes; Shodan {stats['shodan_mode']}, "
-          f"{stats['shodan_calls']} call(s), {stats['shodan_cache_hits']} cache hit(s)")
+    print(f"\nCost: Athena {stats['firewall_queries']} lookup(s), {stats['bytes_scanned']:,} bytes scanned; "
+          f"Shodan {stats['shodan_mode']}, {stats['shodan_calls']} call(s), {stats['shodan_cache_hits']} cache hit(s)")
     print(f"Full verdict and evidence: {trace.relative_to(ROOT)}")
 
 
