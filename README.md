@@ -103,7 +103,7 @@ Shodan shows C2-like infrastructure, and `needs_human` when Shodan can't confirm
 | Shodan MCP client (live server and offline fixtures) | Working |
 | Rule-based verdict + approval queue | Working |
 | CI: lint and tests on Python 3.11–3.13, secret scan | Working |
-| Claude tool-use loop (`make agent`): harness tested offline with a scripted model | Built; not yet run against the live API |
+| Claude tool-use loop (`make agent`), tested offline with a scripted model | Built |
 | Offline `make demo` (sample alert, local query engine) | Next |
 | Labelled eval set, Claude vs rule baseline | Next |
 
