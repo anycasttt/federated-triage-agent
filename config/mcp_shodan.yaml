@@ -6,7 +6,7 @@
 # =============================================================================
 server:
   # Live mode: a Shodan MCP server reached over MCP streamable HTTP with a bearer token
-  # (e.g. a stdio server wrapped by supergateway behind a TLS reverse proxy). The Shodan API
+  # (e.g. a stdio server behind a stdio-to-HTTP bridge and a TLS reverse proxy). The Shodan API
   # key lives only on that server; the client holds just the URL and token (in .env).
   transport: streamable_http
   url_env: FTA_SHODAN_MCP_URL

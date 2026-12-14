@@ -1,13 +1,24 @@
-# Federated Triage Agent: design spec
+# Federated Triage Agent: original design
 
-The original design document. The implementation follows it with the changes noted in the
-README (for example, Athena on S3 instead of local DuckDB, and live Falcon alerts for validation).
+This is the design written before the build. **Not everything here is implemented yet**, and
+some parts were built differently. Where this document and the code disagree, the code and
+the [README](../README.md) are current.
+
+| Planned here | What was built |
+|---|---|
+| DuckDB over local Parquet | Athena over Parquet in S3 (same partition layout and pruning) |
+| SQLite "hot store" with synthetic alerts | Alerts read live from the Falcon Alerts API |
+| Claude tool-use loop | Not built yet; a rule-based verdict runs the same tools |
+| Labelled scenarios, eval runner, `make eval` | Not built yet |
+| Cost calculator, `make cost`, `config/cost.yaml` | Not built yet |
+| Shodan MCP over stdio | Streamable HTTP to a remote server, plus a local stdio fixture server |
+| GitHub Actions | Lint and tests on every push |
 
 ---
 
 ## 1. Problem statement and cost story
 
-### 1.1 The problem (JW's)
+### 1.1 The problem
 - Security teams want as much telemetry as possible for investigations: firewall, DNS, proxy, VPN, cloud flow logs and so on. But SIEM licences are usually priced by **ingest volume** (GB/day or events/day), so "ingest everything" gets expensive fast.
 - High-volume, low-touch sources such as firewall traffic logs are often the biggest share of volume, yet they're only needed occasionally, when an alert has to be investigated.
 - **Distributed approach:** keep alerts and high-value detections in the SIEM ("hot" store). Keep bulky raw telemetry in **cheap object storage** (S3, GCS, Azure Blob) as compressed, partitioned files. Query it **only when an investigation needs it**, filtered to a narrow time window and host.
@@ -178,7 +189,7 @@ Each scenario = one EDR alert + related firewall rows (or deliberately none) + l
 | # | Scenario | Firewall evidence | Expected verdict |
 |---|---|---|---|
 | S1 | C2 beacon, **allowed** | repeated allowed outbound connections from the host to one external IP at regular intervals | true_positive (high/critical) |
-| S2 | C2 beacon attempt, **denied** | repeated **denied** outbound attempts to the C2 IP | true_positive but contained; severity lower than S1; verdict true_positive or needs_human (JW decides the rule and documents it) |
+| S2 | C2 beacon attempt, **denied** | repeated **denied** outbound attempts to the C2 IP | true_positive but contained; severity lower than S1; verdict true_positive or needs_human |
 | S3 | **Exfiltration, allowed** | allowed outbound with very large `bytes_out` to an unusual external IP | true_positive |
 | S4 | **Lateral movement** | internal-to-internal connections (e.g. SMB/RDP 445/3389) from one workstation to several servers, allowed and/or denied | true_positive; note firewall may only see this if internal traffic crosses a firewall/zone |
 | S5 | **No-match false positive** | EDR alert but no firewall record (e.g. blocked on host, or local-only activity), benign process context | benign / needs_human |
@@ -293,7 +304,7 @@ Firewall evidence says *whether* and *how* a connection happened. Shodan adds *w
 - The harness acts as an **MCP client** using the official **MCP Python SDK** (`mcp` package) over **stdio**, launches the configured Shodan MCP server as a subprocess, calls `list_tools`, and converts the allowed MCP tools into Anthropic tool definitions for the existing plain tool-use loop.
 - **Why not the Anthropic API MCP connector:** it connects the Messages API directly to **remote, publicly exposed** MCP servers. A locally run stdio Shodan server (the common setup, e.g. `npx -y @burtthecoder/mcp-shodan`) isn't reachable that way. It would also move tool execution outside our process, which makes it harder to enforce our own policy checks, caps and caching on each call.
 - **Why not the Claude Agent SDK:** it has built-in MCP support, but it replaces the hand-written loop. The point of this repo is to show the harness itself (Project A design: plain loop, no framework). Keep the Agent SDK as an optional comparison in v3 ("same harness, rebuilt with the Agent SDK").
-- **Server-agnostic adapter:** which Shodan MCP server JW uses isn't recorded here. Put the launch command and a **tool-name mapping** in `config/mcp_shodan.yaml`, e.g. map our `shodan_ip_lookup` to the server's IP tool (`ip_lookup` in `@burtthecoder/mcp-shodan`, `shodan_host` in others). At startup, log the server's tool list so the mapping can be checked.
+- **Server-agnostic adapter:** Put the launch command and a **tool-name mapping** in `config/mcp_shodan.yaml`, e.g. map our `shodan_ip_lookup` to the server's IP tool (`ip_lookup` in `@burtthecoder/mcp-shodan`, `shodan_host` in others). At startup, log the server's tool list so the mapping can be checked.
 - Expose **our own stable tool names** to Claude, so evals and prompts don't depend on the server implementation.
 
 ### 5.3 Tool exposure and policy
@@ -317,8 +328,8 @@ Banners, HTTP titles, HTML snippets and certificate fields are **controlled by w
 ### 5.6 The synthetic-data catch
 - Shodan has no data for **private (RFC 1918) or documentation (RFC 5737) IPs**, and reserved domains won't resolve to meaningful profiles. So the synthetic scenarios can't be enriched live.
 - **Fixtures:** hand-written, recorded-*style* responses for the synthetic external IPs/domains used in scenarios (e.g. a fake C2-like profile, a benign CDN/cloud profile, a parked domain, an empty "no information available" result, an injection banner). Shape them like real Shodan MCP output, but write them ourselves.
-- **Live demo set:** a small curated list (`demo/live_shodan_targets.yaml`, ~3–5 entries) of public IPs/domains that are safe and appropriate to look up, e.g. well-known public resolvers or the project's own public site. JW picks them. Show live enrichment on these separately from the synthetic triage.
-- **Terms and repo hygiene:** don't commit large raw Shodan dumps or bulk exports to the public repo. Shodan's Terms of Service (https://static.shodan.io/legal/terms.html) say that, unless separately permitted, users will not "reproduce, duplicate, copy, sell, trade or resell the Services", and that materials including Shodan information must **attribute Shodan** and indicate its ownership. Keep fixtures small and synthetic; keep the live cache gitignored; add an attribution line in the README ("Enrichment data from Shodan, https://www.shodan.io"). JW should re-read the current terms and his API plan terms before publishing any real Shodan output (e.g. in the README or a screen recording).
+- **Live demo set:** a small curated list (`demo/live_shodan_targets.yaml`, ~3–5 entries) of public IPs/domains that are safe and appropriate to look up, e.g. well-known public resolvers or the project's own public site. Show live enrichment on these separately from the synthetic triage.
+- **Terms and repo hygiene:** don't commit large raw Shodan dumps or bulk exports to the public repo. Shodan's Terms of Service (https://static.shodan.io/legal/terms.html) say that, unless separately permitted, users will not "reproduce, duplicate, copy, sell, trade or resell the Services", and that materials including Shodan information must **attribute Shodan** and indicate its ownership. Keep fixtures small and synthetic; keep the live cache gitignored; add an attribution line in the README ("Enrichment data from Shodan, https://www.shodan.io"). Re-read the current terms and your API plan before publishing any real Shodan output.
 
 ### 5.7 Shodan-informed reasoning example (for README and demo)
 > Alert: EDR flags `powershell.exe` on `wkstn-014` making an outbound HTTPS connection to `203.0.113.77`.
@@ -340,7 +351,7 @@ Eval this as an **ablation**: run Shodan-relevant scenarios with enrichment on a
 ## 7. Repo layout
 ```text
 federated-triage-agent/
-├── README.md                  # "Why I built this" written by JW
+├── README.md
 ├── LICENSE
 ├── Makefile
 ├── pyproject.toml
@@ -413,7 +424,7 @@ make lint         # ruff
 | Policy events | rejected tool calls, cap hits, invalid verdicts |
 - Run each case **3 times** (configurable) to show variance from non-determinism; report mean and range.
 - **Deterministic baseline:** a rule-based triager (e.g. match + allowed + suspicious pattern → TP) scored with the same metrics, so the Claude results have a comparison point.
-- Optional: LLM judge for reasoning quality, validated against ~20 of JW's own labels.
+- Optional: LLM judge for reasoning quality, validated against ~20 hand-written labels.
 
 ### 9.3 Outputs
 - `reports/eval_<model>_<timestamp>.json` and `.md`.
@@ -464,49 +475,12 @@ make lint         # ruff
 Scope: generator (small scenario set, ~10–15), hot store, partitioned Parquet local lake, DuckDB bounded query tool, harness loop with get_alert / query_firewall_logs / lookup_asset / propose_action, policy layer, untrusted wrapping, verdict schema, approval queue, cost calculator, pytest basics, README skeleton with diagram.
 **Done when:** `make setup && make data && make triage ID=...` prints a valid verdict with firewall evidence; `make cost` prints volumes; `make test` passes.
 
-Prompt for Claude Code:
-```text
-Read Federated_Triage_Agent_Build_Spec.md fully. Build Phase 1 only.
-First show me the proposed repo structure and the schemas, and wait for my OK.
-Then build, in this order: synthetic data generator (seeded, local Parquet partitions + SQLite hot store),
-DuckDB query_firewall_logs with bounded windows, partition pruning and scan budgets, the policy layer,
-the plain anthropic SDK tool-use loop, the verdict schema, propose_action + approval queue, and the cost calculator.
-Use synthetic data only and generic names; no vendor or customer names. No API keys in code.
-Write pytest tests that don't need an API key (mock the Claude client).
-After each component, explain in plain words how it works and why it's built that way, then stop so I can review.
-At the end, give me the exact commands to run the demo end to end.
-```
-
 ### Phase 2: evals, injection cases, Shodan, CI
 Scope: expand to 40–60 labelled scenarios, injection cases, eval runner + metrics + repeats + rule baseline, results table, model comparison; Shodan MCP client with fixture mode, caching, caps, injection-in-banner cases, live mode flag; GitHub Actions; secret scanning.
 **Done when:** `make eval` writes the report and README table; CI is green on a PR without secrets; fixture Shodan works offline; `--shodan live` works locally with a key.
 
-Prompt for Claude Code:
-```text
-Phase 1 is done and reviewed. Now build Phase 2 of Federated_Triage_Agent_Build_Spec.md.
-1) Expand the labelled scenarios to 40-60 including the injection cases in section 3.5 and the Shodan cases in section 5.
-   Show me the scenario list and labels before generating.
-2) Add the Shodan enrichment: harness as MCP client using the MCP Python SDK over stdio, server-agnostic
-   tool-name mapping in config, read-only allow-list, per-alert call caps, cache, fixture mode by default,
-   live mode behind --shodan live needing SHODAN_API_KEY. Treat banners/HTML as untrusted.
-   Here is the Shodan MCP server I use: [JW: fill in name/command].
-3) Build the eval runner, metrics in section 9, 3 repeats, rule baseline, model comparison, README results table.
-4) Add GitHub Actions: lint + pytest always; eval subset only when ANTHROPIC_API_KEY secret exists, otherwise skip and pass.
-   Add secret scanning. Check .gitignore excludes secrets and caches.
-Explain each part in plain words and stop for my review after each numbered step.
-```
-
 ### Phase 3: more telemetry and polish
 Scope: add DNS and/or proxy logs as extra cold sources with their own bounded tools (`query_dns_logs`, `query_proxy_logs`), extend scenarios (e.g. DNS tunnelling, proxy uploads); optional MinIO/S3 mode and Athena notes; optional Agent SDK reimplementation for comparison; regression threshold in CI; failure analysis; docs.
-Prompt for Claude Code:
-```text
-Phase 2 is done. Build Phase 3 of Federated_Triage_Agent_Build_Spec.md:
-add DNS logs (then proxy logs) as partitioned Parquet cold sources, with bounded query tools that follow the
-same policy rules as query_firewall_logs; extend the generator and labels with scenarios where DNS/proxy evidence
-changes the verdict; update the cost comparison to include the new sources; add the optional MinIO profile;
-update evals and README. Keep everything synthetic and vendor-neutral.
-Explain the design choices and stop for my review after each source.
-```
 
 ---
 

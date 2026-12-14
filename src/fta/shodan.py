@@ -7,12 +7,12 @@ per-alert call cap, a local cache, and trimming of attacker-controlled banner te
 
 Modes:
     fixture (default) - local fixture server over stdio, no key or network (tests, evals, CI)
-    live              - your Shodan MCP server on EC2, over MCP streamable HTTP with a bearer token
+    live              - a remote Shodan MCP server, over MCP streamable HTTP with a bearer token
 
 Usage:
     python -m fta.shodan --tools                    # list the server's tools and what we allow
     python -m fta.shodan --ip 203.0.113.77          # fixture lookup
-    python -m fta.shodan --ip 8.8.8.8 --live        # real lookup via the EC2 server
+    python -m fta.shodan --ip 8.8.8.8 --live        # real lookup via the remote server
 """
 
 import argparse
@@ -167,7 +167,6 @@ class ShodanClient:
             result = await self._session.call_tool(tool, args, read_timeout_seconds=15)
         except MCPError as err:
             # Some servers report tool failures as JSON-RPC errors instead of is_error results
-            # (the EC2 server returns an un-awaited promise inside try, so its catch never runs).
             return None, str(err)[:300]
         text = "".join(getattr(c, "text", "") for c in result.content)
         if result.is_error:
@@ -219,7 +218,7 @@ def wrap_untrusted(result: dict) -> str:
 async def _main(args) -> None:
     async with ShodanClient(live=args.live) as shodan:
         if args.tools:
-            print(f"Mode: {'live (EC2 MCP over HTTPS)' if args.live else 'fixture'}")
+            print(f"Mode: {'live (remote MCP over HTTPS)' if args.live else 'fixture'}")
             print(f"Exposed to the agent: {', '.join(shodan.exposed)}")
             print(f"Blocked:              {', '.join(shodan.blocked) or '-'}")
             return
@@ -237,7 +236,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     parser.add_argument("--ip", nargs="+", default=[])
     parser.add_argument("--tools", action="store_true", help="list server tools and the allow-list result")
-    parser.add_argument("--live", action="store_true", help="use the real Shodan MCP server on EC2")
+    parser.add_argument("--live", action="store_true", help="use the remote Shodan MCP server (FTA_SHODAN_MCP_URL)")
     parser.add_argument("--wrapped", action="store_true", help="show the untrusted-data wrapper the model sees")
     args = parser.parse_args()
     try:

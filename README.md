@@ -1,5 +1,9 @@
 # Federated Triage Agent
 
+[![CI](https://github.com/anycasttt/federated-triage-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/anycasttt/federated-triage-agent/actions/workflows/ci.yml)
+![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue)
+![License: MIT](https://img.shields.io/badge/license-MIT-green)
+
 Triage EDR alerts against firewall logs that never went into the SIEM.
 
 SIEM licences are priced by ingest volume, so high-volume telemetry like firewall traffic logs
@@ -40,6 +44,35 @@ flowchart LR
 5. **Actions:** containment proposals (isolate host, block IP) go to a queue that only records
    a human's decision.
 
+### Example output
+
+An IOC alert whose connection was blocked at first, then let through by a temporary rule.
+This is real output from the verdict rules, run on synthetic inputs (documentation-range IPs and
+a hand-written Shodan fixture):
+
+```text
+=== wkstn-014: IntelExecuteHigh (High), file invoice_viewer.exe
+
+Evidence and reasoning:
+  - EDR: IntelExecuteHigh (High) - known-bad indicator match
+  - Firewall 10.20.1.14 -> 203.0.113.48:4444: mixed: 2 denied, then 11 allowed, 5,001 B out
+    (rules: block-nonstandard-ports, temp-allow-tcp-4444)
+  - Shodan 203.0.113.48: Amazon.com, Inc., ports [22, 4444], tags ['cloud'],
+    risk signals ['c2_framework_default_port', 'metasploit_like']
+  - Traffic was denied first and later allowed: a rule change let it through
+  - Known-bad activity reached an external host through the firewall
+
+VERDICT: TRUE_POSITIVE  severity=critical  confidence=0.85  injection_suspected=False
+
+Proposed actions (queued for human approval, not executed):
+  isolate_host -> wkstn-014: Malicious activity reached an external host
+  block_ip_on_firewall -> 203.0.113.48: Destination reached by flagged host
+```
+
+A live run also prints a queue ID for each action and the cost: Athena lookups, bytes scanned,
+and Shodan calls and cache hits. The full verdict is also written as JSON (verdict, severity,
+confidence, firewall evidence, Shodan enrichment, reasoning, proposed actions) to `traces/`.
+
 ## Design choices
 
 | Choice | Why |
@@ -63,14 +96,24 @@ Shodan shows C2-like infrastructure, and `needs_human` when Shodan can't confirm
 | Bounded firewall lookup with partition pruning | Working |
 | Shodan MCP client (live server and offline fixtures) | Working |
 | Rule-based verdict + approval queue | Working |
+| CI: lint and tests on Python 3.11–3.13, secret scan | Working |
 | **Claude tool-use loop** using the same tools | Next |
+| Offline `make demo` (sample alert, local query engine) | Next |
 | Labelled eval set, Claude vs rule baseline | Next |
+
+## Requirements
+
+- **Python 3.11 or newer.** `make setup` picks the newest `python3.11`+ on your PATH; override
+  with `make setup PYTHON=/path/to/python3`.
+- **Nothing else for the offline steps.** Tests and data generation need no accounts or network.
+- **For live triage only:** a CrowdStrike Falcon API client (Alerts: Read), an AWS account with
+  S3 and Athena, and optionally a Shodan MCP server reachable over HTTPS.
 
 ## Quick start (offline, no credentials)
 
 ```bash
 make setup
-make test      # 19 tests: query bounds, partition maths, Shodan policy/cache/injection, verdict rules
+make test      # 30 tests: query bounds and budgets, timestamps, Shodan policy/cache/injection, verdict rules
 make data      # synthetic firewall logs -> data/lake/firewall/
 ```
 
@@ -88,6 +131,16 @@ make approvals
 
 Use a **read-only** AWS identity: Athena query permissions on one workgroup, Glue read on one
 database, S3 read on the log prefix, and write on the Athena results prefix only.
+
+## Configuration
+
+| File | Controls |
+|---|---|
+| `config/harness.yaml` | Firewall lookup bounds and budgets, Shodan call cap and cache, allowed actions, injection patterns |
+| `config/mcp_shodan.yaml` | Shodan MCP connection, tool-name mapping, tool allow-list, response trimming |
+| `.env` | Credentials and resource names (see `.env.example`) |
+
+`docs/design.md` is the original design. Its first table lists what was built differently.
 
 ## Data
 

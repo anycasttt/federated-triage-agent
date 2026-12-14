@@ -9,7 +9,7 @@ the same three tools and is scored against this.
 
 Usage:
     python -m fta.triage --alert <composite_id>          # Shodan from local fixtures
-    python -m fta.triage --alert <composite_id> --live   # Shodan from the EC2 MCP server
+    python -m fta.triage --alert <composite_id> --live   # Shodan from the remote MCP server
 """
 
 import argparse
@@ -231,7 +231,7 @@ async def triage(alert_id: str, live: bool) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     parser.add_argument("--alert", required=True, help="Falcon alert composite_id")
-    parser.add_argument("--live", action="store_true", help="use the real Shodan MCP server on EC2")
+    parser.add_argument("--live", action="store_true", help="use the remote Shodan MCP server (FTA_SHODAN_MCP_URL)")
     args = parser.parse_args()
     asyncio.run(triage(args.alert, args.live))
 

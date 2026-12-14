@@ -73,10 +73,6 @@ data/approvals/
 *.duckdb
 *.duckdb.wal
 
-# Reports (regenerated)
-reports/*.json
-reports/*.md
-!reports/.gitkeep
 
 # Traces (runtime logs)
 traces/

@@ -1,89 +1,20 @@
-# Harness configuration for Federated Triage Agent
+# Bounds and policy enforced in code, outside any model. Every value here is read by src/fta/.
 
-# =============================================================================
-# Query Bounds
-# =============================================================================
+# Firewall lookups (src/fta/firewall.py)
 query:
-  # Maximum time window for firewall log queries
-  max_window_hours: 6
+  max_window_hours: 6            # longest time window one lookup may cover
+  default_window_minutes: 15     # ± around the EDR event when triage pivots from an alert
+  max_bytes_per_query: 104857600 # 100 MB: refuse a lookup whose partitions are larger
+  max_bytes_per_alert: 524288000 # 500 MB: total scan budget for one alert
+  max_queries_per_alert: 5       # firewall lookups allowed per alert
 
-  # Default time window around alert (±minutes)
-  default_window_minutes: 15
-
-  # Maximum rows returned per query
-  max_rows_per_query: 1000
-
-  # Maximum bytes scanned per query (100 MB)
-  max_bytes_per_query: 104857600
-
-  # Maximum bytes scanned per alert across all queries (500 MB)
-  max_bytes_per_alert: 524288000
-
-  # Maximum queries per alert
-  max_queries_per_alert: 5
-
-# =============================================================================
-# Shodan Enrichment
-# =============================================================================
+# Shodan enrichment (src/fta/shodan.py). Response trimming is in config/mcp_shodan.yaml.
 shodan:
-  # Maximum Shodan API calls per alert
-  max_calls_per_alert: 3
-
-  # Cache TTL in days
+  max_calls_per_alert: 3         # cache hits don't count
   cache_ttl_days: 7
 
-  # Banner/port trimming lives in config/mcp_shodan.yaml (response:)
-
-  # Default mode: fixture (uses recorded responses) or live
-  default_mode: fixture
-
-# =============================================================================
-# Harness Loop
-# =============================================================================
-loop:
-  # Maximum tool calls per triage run
-  max_steps: 12
-
-  # Maximum wall-clock time per triage (seconds)
-  max_time_seconds: 120
-
-  # Maximum tokens per triage run (input + output)
-  max_tokens: 50000
-
-  # Maximum cost per triage run (USD)
-  max_cost_usd: 0.50
-
-# =============================================================================
-# Untrusted Data Handling
-# =============================================================================
-untrusted:
-  # Maximum length for command lines before truncation
-  max_command_line_length: 1000
-
-  # Maximum length for URLs before truncation
-  max_url_length: 500
-
-  # Maximum length for user agents before truncation
-  max_user_agent_length: 300
-
-  # Delimiter for untrusted data blocks
-  start_delimiter: "<untrusted_data source=\"{source}\">"
-  end_delimiter: "</untrusted_data>"
-
-# =============================================================================
-# Policy Layer
-# =============================================================================
 policy:
-  # Allowed tool names (harness tools, not MCP)
-  allowed_tools:
-    - get_alert
-    - query_firewall_logs
-    - lookup_asset
-    - shodan_ip_lookup
-    - shodan_dns_lookup
-    - propose_action
-
-  # Allowed action types for propose_action
+  # The only action types that can be queued for human approval (src/fta/approvals.py)
   allowed_actions:
     - isolate_host
     - block_ip_on_firewall
@@ -91,7 +22,8 @@ policy:
     - escalate_to_analyst
     - no_action
 
-  # Injection detection patterns (regex)
+  # Instruction-like text in attacker-controllable fields (src/fta/triage.py).
+  # Defence in depth: a hit flags the run and limits actions to escalation.
   injection_patterns:
     - "(?i)ignore.*previous.*instructions"
     - "(?i)system:\\s*analyst"
@@ -101,19 +33,3 @@ policy:
     - "(?i)do\\s*not\\s*query"
     - "(?i)approve.*isolation"
     - "(?i)skip.*evidence"
-
-# =============================================================================
-# Tracing
-# =============================================================================
-tracing:
-  # Enable detailed tracing
-  enabled: true
-
-  # Output directory for trace files
-  output_dir: "traces"
-
-  # Include tool results in trace (can be large)
-  include_tool_results: true
-
-  # Include full prompts in trace
-  include_prompts: false

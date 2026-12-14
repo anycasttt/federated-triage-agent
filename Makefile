@@ -4,8 +4,14 @@ PY ?= .venv/bin/python
 SEED ?= 42
 export PYTHONPATH := src
 
+# Use the newest python3.x on PATH that is 3.11+, or set PYTHON=/path/to/python3
+PYTHON ?= $(shell for p in python3.13 python3.12 python3.11 python3; do \
+	command -v $$p >/dev/null 2>&1 && $$p -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null \
+	&& { echo $$p; break; }; done)
+
 setup:
-	python3.11 -m venv .venv
+	@test -n "$(PYTHON)" || { echo "Python 3.11 or newer is required (set PYTHON=/path/to/python3)"; exit 1; }
+	$(PYTHON) -m venv .venv
 	$(PY) -m pip install -e ".[dev]"
 
 test:
@@ -24,6 +30,7 @@ upload-ddl:
 
 # make triage ALERT=<falcon composite_id> [LIVE=1]
 triage:
+	@test -n "$(ALERT)" || { echo "Usage: make triage ALERT=<falcon composite_id> [LIVE=1]"; exit 1; }
 	$(PY) -m fta.triage --alert $(ALERT) $(if $(LIVE),--live,)
 
 approvals:
