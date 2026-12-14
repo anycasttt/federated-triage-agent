@@ -1,4 +1,4 @@
-.PHONY: setup test lint data upload-ddl triage approvals clean
+.PHONY: setup test lint data upload-ddl triage agent approvals clean
 
 PY ?= .venv/bin/python
 SEED ?= 42
@@ -32,6 +32,11 @@ upload-ddl:
 triage:
 	@test -n "$(ALERT)" || { echo "Usage: make triage ALERT=<falcon composite_id> [LIVE=1]"; exit 1; }
 	$(PY) -m fta.triage --alert $(ALERT) $(if $(LIVE),--live,)
+
+# make agent ALERT=<falcon composite_id> [LIVE=1] [MODEL=opus|sonnet|haiku]  (needs ANTHROPIC_API_KEY)
+agent:
+	@test -n "$(ALERT)" || { echo "Usage: make agent ALERT=<falcon composite_id> [LIVE=1] [MODEL=opus]"; exit 1; }
+	$(PY) -m fta.agent --alert $(ALERT) $(if $(LIVE),--live,) $(if $(MODEL),--model $(MODEL),)
 
 approvals:
 	$(PY) -m fta.approvals list

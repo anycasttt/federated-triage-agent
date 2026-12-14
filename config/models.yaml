@@ -1,0 +1,32 @@
+# Claude models for the triage agent (src/fta/agent.py). Select with --model or FTA_MODEL.
+# Prices: USD per million tokens, Anthropic first-party API, as of 2026-10-06. Verify before
+# relying on them: https://claude.com/pricing
+
+default: opus
+
+models:
+  opus:
+    id: claude-opus-5-5
+    input: 4.00
+    output: 20.00
+    cache_write: 5.00    # 1.25x input (5-minute cache)
+    cache_read: 0.20
+  sonnet:
+    id: claude-sonnet-5-5
+    input: 2.00
+    output: 10.00
+    cache_write: 2.50
+    cache_read: 0.20
+  haiku:
+    id: claude-haiku-5-5
+    input: 0.10
+    output: 0.50
+    cache_write: 0.125
+    cache_read: 0.01
+
+# Per-alert caps for the agent loop, enforced in code
+loop:
+  max_steps: 12          # model turns per alert
+  max_cost_usd: 0.50     # stop and return needs_human once a run has spent this much
+  max_tokens: 4000       # per response: a tool call or verdict needs far less; keeps the worst-case turn under the cost cap
+  effort: medium         # low | medium | high | xhigh | max

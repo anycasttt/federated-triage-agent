@@ -8,9 +8,9 @@ the [README](../README.md) are current.
 |---|---|
 | DuckDB over local Parquet | Athena over Parquet in S3 (same partition layout and pruning) |
 | SQLite "hot store" with synthetic alerts | Alerts read live from the Falcon Alerts API |
-| Claude tool-use loop | Not built yet; a rule-based verdict runs the same tools |
+| Claude tool-use loop | Built (`make agent`, `src/fta/agent.py`); a rule-based version (`make triage`) runs the same tools |
 | Labelled scenarios, eval runner, `make eval` | Not built yet |
-| Cost calculator, `make cost`, `config/cost.yaml` | Not built yet |
+| Cost calculator (§1.3) | Not built yet; the files it names don't exist |
 | Shodan MCP over stdio | Streamable HTTP to a remote server, plus a local stdio fixture server |
 | GitHub Actions | Lint and tests on every push |
 
@@ -28,8 +28,10 @@ the [README](../README.md) are current.
 - An analyst today pivots by hand: open the alert, find the host IP, open the firewall search, set the time range, look for allow/deny, check reputation, decide. An agent can do the pivot, but only if it **can't** run unbounded queries (a full-bucket scan is slow and costs money) and **can't** act on its own.
 - So the core engineering is the **harness**: bounded tools, a deterministic policy layer, untrusted-data handling, and evals that measure accuracy, safety and cost.
 
-### 1.3 Cost comparison: README table template
-Put this table in the README under "Why federated?". **Every price is a user-configurable input. Do not hard-code vendor prices.** Put the inputs in `config/cost.yaml` and make the repo fill in the volume columns from its own synthetic data.
+### 1.3 Cost comparison (planned, not built yet)
+> This section describes a cost calculator that hasn't been built. `config/cost.yaml`, `src/fta/cost.py` and `make cost` below are planned names, not files in the repo.
+
+The plan: a README table under "Why federated?". **Every price is a user-configurable input. Do not hard-code vendor prices.** The inputs would live in a config file, with the volume columns filled in from the repo's own synthetic data.
 
 | Source | Daily volume, raw (GB/day) | Daily volume, Parquet compressed (GB/day) | Ingest-everything: SIEM cost / month | Federated: SIEM ingest cost / month | Federated: object storage + query cost / month | Notes |
 |---|---|---|---|---|---|---|
@@ -39,7 +41,7 @@ Put this table in the README under "Why federated?". **Every price is a user-con
 | Proxy logs (v3) | `[placeholder]` | `[placeholder]` | computed | 0 | computed | v3 |
 | **Total** | | | **computed** | **computed** | **computed** | Show the saving % |
 
-**Inputs in `config/cost.yaml` (all placeholders, to be filled by the user from current price pages):**
+**Planned inputs (all placeholders, to be filled by the user from current price pages):**
 ```yaml
 # All prices are PLACEHOLDERS. Replace with your own contract or list prices.
 # Where to look: the SIEM vendor's public pricing or licensing page, or your own quote
@@ -58,7 +60,7 @@ avg_bytes_scanned_per_alert: "measured" # filled from the eval run (§9)
 currency: "USD"
 ```
 
-**Formulas the repo computes (`src/fta/cost.py`):**
+**Planned formulas:**
 ```text
 GB = bytes / 1e9
 V_fw_raw      = total raw JSONL bytes of generated firewall logs / days generated
@@ -76,9 +78,8 @@ Federated_query_month  = alerts_per_day * 30 * avg_bytes_scanned_per_alert / 1e1
 Federated_total_month  = Federated_SIEM_month + Federated_storage_month + Federated_query_month
 Saving_%               = 1 - Federated_total_month / SIEM_ingest_everything_month
 ```
-- If any price is `null`, the command still prints the **volume** columns, compression ratio and measured bytes scanned per alert, and leaves cost cells as "set price in config/cost.yaml".
+- If any price is `null`, the command still prints the **volume** columns, compression ratio and measured bytes scanned per alert, and leaves cost cells as "set price in config".
 - README must say: volumes come from synthetic data and are **illustrative**, compression varies by source, and real savings depend on licensing model, retention and query patterns. Also note the trade-offs honestly: cold data has higher query latency, needs schema normalisation, and there's a governance question about who can query it.
-- Command: `make cost` → `python -m fta.cost --config config/cost.yaml --out reports/cost.md`.
 
 ---
 
@@ -348,7 +349,8 @@ Eval this as an **ablation**: run Shodan-relevant scenarios with enrichment on a
 
 ---
 
-## 7. Repo layout
+## 7. Repo layout (planned)
+> The planned layout. The repo as built is smaller; see the README for the current files and commands.
 ```text
 federated-triage-agent/
 ├── README.md
@@ -385,7 +387,8 @@ Decide whether generated Parquet is committed. Recommendation: commit only the s
 
 ---
 
-## 8. Commands (Makefile)
+## 8. Commands (planned)
+> Planned commands. The ones that exist are listed in the README.
 ```make
 make setup        # create venv, install deps
 make data         # generate synthetic data (SEED=42 SCALE=full|small)
